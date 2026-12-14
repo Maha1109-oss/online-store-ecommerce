@@ -1,11 +1,12 @@
 import { and, desc, eq, gte, ilike, inArray, or, sql } from 'drizzle-orm';
 import { db } from './index.ts';
-import { orderItems, orders, products, users } from './schema.ts';
+import { orderItems, orders, productReviews, products, users } from './schema.ts';
 
 export type DbUser = typeof users.$inferSelect;
 export type DbProduct = typeof products.$inferSelect;
 export type DbOrder = typeof orders.$inferSelect;
 export type DbOrderItem = typeof orderItems.$inferSelect;
+export type DbProductReview = typeof productReviews.$inferSelect;
 
 const DEFAULT_ADMIN_EMAIL = (
   process.env['ADMIN_EMAIL'] || 'rajusrinivasan1970@gmail.com'
@@ -172,11 +173,16 @@ export async function getOrCreateUser(
   }
 }
 
+export interface DbProductWithRating extends DbProduct {
+  averageRating: number;
+  reviewCount: number;
+}
+
 export async function listProducts(filters?: {
   includeInactive?: boolean;
   category?: string;
   search?: string;
-}): Promise<DbProduct[]> {
+}): Promise<DbProductWithRating[]> {
   await ensureSeededProducts();
   try {
     const conditions = [];
@@ -199,11 +205,36 @@ export async function listProducts(filters?: {
     }
 
     const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
-    return await db
+    const rows = await db
       .select()
       .from(products)
       .where(whereClause)
       .orderBy(products.id);
+
+    const ratingRows = await db
+      .select({
+        productId: productReviews.productId,
+        reviewCount: sql<number>`count(*)::int`,
+        avgRating: sql<number>`coalesce(round(avg(${productReviews.rating})::numeric, 1)::float, 0)`,
+      })
+      .from(productReviews)
+      .groupBy(productReviews.productId);
+
+    const ratingMap = new Map(
+      ratingRows.map((r) => [
+        r.productId,
+        { averageRating: Number(r.avgRating) || 0, reviewCount: Number(r.reviewCount) || 0 },
+      ]),
+    );
+
+    return rows.map((p) => {
+      const stats = ratingMap.get(p.id);
+      return {
+        ...p,
+        averageRating: stats?.averageRating ?? 0,
+        reviewCount: stats?.reviewCount ?? 0,
+      };
+    });
   } catch (error) {
     console.error('Database listProducts failed:', error);
     throw new Error('Unable to load products right now.', { cause: error });
@@ -641,5 +672,133 @@ export async function updateUserRole(
   } catch (error) {
     console.error('Database updateUserRole failed:', error);
     throw new Error('Unable to update user role.', { cause: error });
+  }
+}
+
+export interface ProductReviewSummary {
+  reviews: DbProductReview[];
+  averageRating: number;
+  reviewCount: number;
+  distribution: {
+    5: number;
+    4: number;
+    3: number;
+    2: number;
+    1: number;
+  };
+}
+
+function buildReviewSummary(reviews: DbProductReview[]): ProductReviewSummary {
+  const distribution = { 5: 0, 4: 0, 3: 0, 2: 0, 1: 0 };
+  let sum = 0;
+
+  for (const r of reviews) {
+    sum += r.rating;
+    if (r.rating >= 1 && r.rating <= 5) {
+      const key = r.rating as 1 | 2 | 3 | 4 | 5;
+      distribution[key] += 1;
+    }
+  }
+
+  const reviewCount = reviews.length;
+  const averageRating =
+    reviewCount > 0 ? Math.round((sum / reviewCount) * 10) / 10 : 0;
+
+  return {
+    reviews,
+    averageRating,
+    reviewCount,
+    distribution,
+  };
+}
+
+export async function getProductReviews(
+  productId: number,
+): Promise<ProductReviewSummary> {
+  try {
+    const rows = await db
+      .select()
+      .from(productReviews)
+      .where(eq(productReviews.productId, productId))
+      .orderBy(desc(productReviews.createdAt), desc(productReviews.id));
+    return buildReviewSummary(rows);
+  } catch (error) {
+    console.error('Database getProductReviews failed:', error);
+    throw new Error('Unable to load customer reviews.', { cause: error });
+  }
+}
+
+export async function createProductReview(input: {
+  productId: number;
+  userId: number;
+  reviewerName: string;
+  rating: number;
+  title: string;
+  comment: string;
+}): Promise<{ review: DbProductReview; summary: ProductReviewSummary }> {
+  try {
+    const prodRows = await db
+      .select({ id: products.id, isActive: products.isActive })
+      .from(products)
+      .where(eq(products.id, input.productId))
+      .limit(1);
+
+    if (!prodRows[0] || !prodRows[0].isActive) {
+      throw new AppError('Product not found.', 404);
+    }
+
+    const inserted = await db
+      .insert(productReviews)
+      .values({
+        productId: input.productId,
+        userId: input.userId,
+        reviewerName: input.reviewerName.trim() || 'Verified Customer',
+        rating: input.rating,
+        title: input.title.trim(),
+        comment: input.comment.trim(),
+      })
+      .returning();
+
+    const summary = await getProductReviews(input.productId);
+    return { review: inserted[0], summary };
+  } catch (error) {
+    if (error instanceof AppError) throw error;
+    console.error('Database createProductReview failed:', error);
+    throw new Error('Unable to save review right now.', { cause: error });
+  }
+}
+
+export async function deleteProductReview(
+  productId: number,
+  reviewId: number,
+  actingUserId: number,
+  isAdmin: boolean,
+): Promise<ProductReviewSummary> {
+  try {
+    const rows = await db
+      .select()
+      .from(productReviews)
+      .where(
+        and(
+          eq(productReviews.id, reviewId),
+          eq(productReviews.productId, productId),
+        ),
+      )
+      .limit(1);
+
+    const existing = rows[0];
+    if (!existing) {
+      throw new AppError('Review not found.', 404);
+    }
+    if (!isAdmin && existing.userId !== actingUserId) {
+      throw new AppError('Forbidden: You can only delete your own review.', 403);
+    }
+
+    await db.delete(productReviews).where(eq(productReviews.id, reviewId));
+    return await getProductReviews(productId);
+  } catch (error) {
+    if (error instanceof AppError) throw error;
+    console.error('Database deleteProductReview failed:', error);
+    throw new Error('Unable to delete review.', { cause: error });
   }
 }

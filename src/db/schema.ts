@@ -69,12 +69,29 @@ export const orderItems = pgTable('order_items', {
   quantity: integer('quantity').notNull(),
 });
 
+export const productReviews = pgTable('product_reviews', {
+  id: serial('id').primaryKey(),
+  productId: integer('product_id')
+    .references(() => products.id, { onDelete: 'cascade' })
+    .notNull(),
+  userId: integer('user_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull(),
+  reviewerName: text('reviewer_name').notNull(),
+  rating: integer('rating').notNull(),
+  title: text('title').notNull().default(''),
+  comment: text('comment').notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
 export const usersRelations = relations(users, ({ many }) => ({
   orders: many(orders),
+  reviews: many(productReviews),
 }));
 
 export const productsRelations = relations(products, ({ many }) => ({
   orderItems: many(orderItems),
+  reviews: many(productReviews),
 }));
 
 export const ordersRelations = relations(orders, ({ one, many }) => ({
@@ -93,5 +110,16 @@ export const orderItemsRelations = relations(orderItems, ({ one }) => ({
   product: one(products, {
     fields: [orderItems.productId],
     references: [products.id],
+  }),
+}));
+
+export const productReviewsRelations = relations(productReviews, ({ one }) => ({
+  product: one(products, {
+    fields: [productReviews.productId],
+    references: [products.id],
+  }),
+  author: one(users, {
+    fields: [productReviews.userId],
+    references: [users.id],
   }),
 }));

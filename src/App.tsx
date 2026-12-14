@@ -1,5 +1,5 @@
 import { onAuthStateChanged } from 'firebase/auth';
-import { ArrowRight, Check, Search, X } from 'lucide-react';
+import { ArrowRight, Check, Search, Star, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AdminView } from './components/AdminView';
 import { CartDrawer } from './components/CartDrawer';
@@ -456,13 +456,27 @@ export default function App() {
                               </span>
                             </div>
 
-                            <p className="text-xs text-[#66625B] tabular-nums">
-                              {outOfStock
-                                ? 'Sold out'
-                                : product.stockCount <= 5
-                                  ? `Low stock · ${product.stockCount} remaining`
-                                  : `In stock · ${product.stockCount} available`}
-                            </p>
+                            <div className="flex items-center justify-between gap-2 text-xs text-[#66625B] tabular-nums">
+                              <span>
+                                {outOfStock
+                                  ? 'Sold out'
+                                  : product.stockCount <= 5
+                                    ? `Low stock · ${product.stockCount} remaining`
+                                    : `In stock · ${product.stockCount} available`}
+                              </span>
+                              {typeof product.reviewCount === 'number' &&
+                                product.reviewCount > 0 && (
+                                  <span className="inline-flex items-center gap-1 text-[#1C1B19] shrink-0">
+                                    <Star
+                                      className="h-3 w-3 fill-[#1C1B19] text-[#1C1B19]"
+                                      aria-hidden="true"
+                                    />
+                                    <span>
+                                      {(product.averageRating ?? 0).toFixed(1)} ({product.reviewCount})
+                                    </span>
+                                  </span>
+                                )}
+                            </div>
                           </div>
 
                           <div className="flex items-center gap-2 pt-1">
@@ -601,8 +615,11 @@ export default function App() {
       {selectedProduct && (
         <ProductDetailModal
           product={selectedProduct}
+          user={user}
+          onSignIn={handleSignIn}
           onClose={() => setSelectedProduct(null)}
           onAddToCart={handleAddToCart}
+          onReviewsUpdated={loadCatalog}
         />
       )}
 

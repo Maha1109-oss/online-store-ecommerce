@@ -7,11 +7,14 @@ import {
   AppError,
   createOrder,
   createProduct,
+  createProductReview,
   deleteOrArchiveProduct,
+  deleteProductReview,
   getAllOrdersForAdmin,
   getOrderByNumber,
   getOrdersForUser,
   getProductById,
+  getProductReviews,
   listProducts,
   listUsersForAdmin,
   updateOrderStatus,
@@ -84,6 +87,98 @@ app.get('/api/products/:id', async (req, res) => {
     handleRouteError(res, error, 'Failed to fetch product.');
   }
 });
+
+app.get('/api/products/:id/reviews', async (req, res) => {
+  try {
+    const id = Number.parseInt(req.params['id'] ?? '', 10);
+    if (!Number.isFinite(id) || id <= 0) {
+      res.status(400).json({ error: 'Invalid product ID.' });
+      return;
+    }
+    const product = await getProductById(id);
+    if (!product || !product.isActive) {
+      res.status(404).json({ error: 'Product not found.' });
+      return;
+    }
+    const summary = await getProductReviews(id);
+    res.json(summary);
+  } catch (error) {
+    handleRouteError(res, error, 'Failed to fetch product reviews.');
+  }
+});
+
+app.post('/api/products/:id/reviews', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const id = Number.parseInt(req.params['id'] ?? '', 10);
+    if (!Number.isFinite(id) || id <= 0) {
+      res.status(400).json({ error: 'Invalid product ID.' });
+      return;
+    }
+
+    const body = req.body as Record<string, unknown>;
+    const rating = Number(body['rating']);
+    const title = typeof body['title'] === 'string' ? body['title'].trim() : '';
+    const comment = typeof body['comment'] === 'string' ? body['comment'].trim() : '';
+
+    if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
+      res.status(400).json({ error: 'Please select a star rating between 1 and 5.' });
+      return;
+    }
+    if (comment.length < 3 || comment.length > 1000) {
+      res.status(400).json({
+        error: 'Review comment must be between 3 and 1,000 characters.',
+      });
+      return;
+    }
+    if (title.length > 120) {
+      res.status(400).json({ error: 'Review headline must be 120 characters or fewer.' });
+      return;
+    }
+
+    const result = await createProductReview({
+      productId: id,
+      userId: req.dbUser!.id,
+      reviewerName: req.dbUser!.displayName || req.dbUser!.email.split('@')[0] || 'Customer',
+      rating,
+      title,
+      comment,
+    });
+
+    res.status(201).json(result);
+  } catch (error) {
+    handleRouteError(res, error, 'Failed to submit review.');
+  }
+});
+
+app.delete(
+  '/api/products/:id/reviews/:reviewId',
+  requireAuth,
+  async (req: AuthRequest, res) => {
+    try {
+      const productId = Number.parseInt(req.params['id'] ?? '', 10);
+      const reviewId = Number.parseInt(req.params['reviewId'] ?? '', 10);
+      if (
+        !Number.isFinite(productId) ||
+        productId <= 0 ||
+        !Number.isFinite(reviewId) ||
+        reviewId <= 0
+      ) {
+        res.status(400).json({ error: 'Invalid product or review ID.' });
+        return;
+      }
+
+      const summary = await deleteProductReview(
+        productId,
+        reviewId,
+        req.dbUser!.id,
+        req.dbUser!.role === 'admin',
+      );
+      res.json(summary);
+    } catch (error) {
+      handleRouteError(res, error, 'Failed to delete review.');
+    }
+  },
+);
 
 app.post('/api/orders', requireAuth, async (req: AuthRequest, res) => {
   try {

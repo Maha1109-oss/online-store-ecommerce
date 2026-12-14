@@ -22,6 +22,8 @@ export interface Product {
   stockCount: number;
   imageUrl: string;
   isActive: boolean;
+  averageRating?: number;
+  reviewCount?: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -68,4 +70,28 @@ export interface Order {
 export interface CartItem {
   product: Product;
   quantity: number;
+}
+
+export interface ProductReview {
+  id: number;
+  productId: number;
+  userId: number;
+  reviewerName: string;
+  rating: number;
+  title: string;
+  comment: string;
+  createdAt: string;
+}
+
+export interface ReviewSummary {
+  reviews: ProductReview[];
+  averageRating: number;
+  reviewCount: number;
+  distribution: {
+    5: number;
+    4: number;
+    3: number;
+    2: number;
+    1: number;
+  };
 }
