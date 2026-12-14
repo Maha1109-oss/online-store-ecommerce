@@ -1,0 +1,8 @@
+{
+  "name": "Kanso Atelier",
+  "description": "Architectural home objects, stoneware, lighting, and studio essentials with order tracking and store management.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
